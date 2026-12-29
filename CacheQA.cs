@@ -1,0 +1,14 @@
+using System;using System.IO;using System.Threading;using System.Threading.Tasks;using System.Windows;using System.Windows.Threading;using System.Diagnostics;using System.Text;using System.Linq;using System.Reflection;
+namespace ListenDesk{internal static class CacheQA{
+ static int rc=1;static void Check(bool pass,string message){if(!pass)throw new Exception(message);Console.WriteLine("PASS "+message);Console.Out.Flush();}
+ static async Task Wait(Func<bool> ok,int max){var t=Stopwatch.StartNew();while(!ok()){if(t.ElapsedMilliseconds>max)throw new TimeoutException("Wait exceeded "+max);await Task.Delay(25);}}
+ [STAThread]static int Main(string[] args){Console.OutputEncoding=Encoding.UTF8;var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));Dispatcher.CurrentDispatcher.BeginInvoke(new Action(async()=>{ModernWindow w=null;try{
+ bool mock=args.Length==0;var sw=Stopwatch.StartNew();w=new ModernWindow(new string[0],new Preferences{Volume=0,Rate=5,VoiceId="zh-CN-YunxiNeural"});string path=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"cache-test.txt");
+ int requested=mock?1234:12;File.WriteAllLines(path,Enumerable.Range(0,requested).Select(i=>"测试第 "+i.ToString("D4")+" 段。今天的阳光很好，我们沿着安静的街道慢慢地散步，然后在路边的小店买了一杯温水。"),Encoding.UTF8);
+ await w.LoadFile(path,false);Check(w.SegmentCount==requested,"requested segment count="+w.SegmentCount);await Wait(()=>w.CompletedClipCount>0,25000);Console.WriteLine("first_cache_ms="+sw.ElapsedMilliseconds);
+ w.Toggle();await Wait(()=>w.StatusLabel.Text=="朗读中",30000);Console.WriteLine("first_play_ms="+sw.ElapsedMilliseconds);Check(w.Index==0,"first segment available");w.Toggle();Check(w.StatusLabel.Text=="已暂停","paused while prefetching");int before=w.CompletedClipCount;
+ await Wait(()=>w.CompletedClipCount>=requested&&w.CacheLabel.Text=="缓存 100%",mock?180000:90000);Check(w.CompletedClipCount==requested&&w.CacheLabel.Text=="缓存 100%","full cache, elapsed_ms="+sw.ElapsedMilliseconds+" paused_before="+before);
+ Check(w.TimelineComplete,"whole timeline available");long disk=(long)typeof(ModernWindow).GetField("diskCacheBytes",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(w);Console.WriteLine("disk_bytes="+disk);if(mock)Check(disk>0,"compressed disk spill exercised");
+ w.Jump(0,true);await Wait(()=>w.LastPlaybackWasCached,2000);Check(w.LastPlaybackWasCached,"backseek recalls existing cached audio");w.Toggle();await Wait(()=>w.StatusLabel.Text=="朗读中",5000);Check(w.StatusLabel.Text=="朗读中","resume still works");w.StopHere();Check(w.StatusLabel.Text=="就绪","stop still works");rc=0;
+ }catch(Exception ex){Console.WriteLine("FAIL "+ex);Console.Out.Flush();}finally{if(w!=null)w.Close();Dispatcher.CurrentDispatcher.BeginInvokeShutdown(DispatcherPriority.Background);}}));Dispatcher.Run();return rc;}
+}}
