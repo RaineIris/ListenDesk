@@ -25,7 +25,7 @@ namespace ListenDesk{
  public sealed class ModernWindow:Window{
   internal enum PlaybackState{Idle,Loading,Playing,Paused,Finished}
   readonly Preferences pref;readonly bool persistPrefs;List<SpeechWord> mediaWords;
-  readonly ReadingLibrary readingLibrary;ReadingEntry activeReading;DispatcherTimer readingTimer;
+  readonly bool hadReadingLibraryBeforeLaunch;readonly ReadingLibrary readingLibrary;ReadingEntry activeReading;DispatcherTimer readingTimer;
   StackPanel recentPanel;LibraryWindow libraryWindow;internal Button LibraryButton;
   internal int ReadingIndex{get{return index;}}
   internal double ReadingOffset{get{return CurrentReadingOffset();}}
@@ -160,6 +160,7 @@ namespace ListenDesk{
   internal ModernWindow(string[] args,Preferences overridePref):this(args,overridePref,null){}
   internal ModernWindow(string[] args,Preferences overridePref,ReadingLibrary libraryOverride){
    persistPrefs=overridePref==null;pref=overridePref??Preferences.Load();
+   hadReadingLibraryBeforeLaunch=persistPrefs&&Directory.Exists(ReadingLibrary.DefaultDirectory);
    readingLibrary=libraryOverride; if(readingLibrary==null&&persistPrefs)try{readingLibrary=new ReadingLibrary(ReadingLibrary.DefaultDirectory);}catch(Exception e){System.Diagnostics.Debug.WriteLine(e);}
    try{OcrLanguages=DocumentReader.OcrLanguages();}catch{OcrLanguages=new string[0];}
    if(!OcrLanguages.Contains(pref.OcrLanguage))pref.OcrLanguage=OcrLanguages.Contains("zh-Hans-CN")?"zh-Hans-CN":(OcrLanguages.FirstOrDefault()??"");
@@ -174,7 +175,7 @@ namespace ListenDesk{
    Closing+=(s,e)=>{PersistReading();if(readingTimer!=null)readingTimer.Stop();closing=true;if(libraryWindow!=null)libraryWindow.Close();AutoUpdate.StatusChanged-=UpdateStatus;SavePrefs();CancelPreview();CancelSession();if(floating!=null)floating.Close();if(settings!=null)settings.Close();ClearCompleted();};
   }
   void ShowUpdateNotice(){
-   var notes=AutoUpdate.TakeNotice();if(notes==null||notes.Length==0)return;
+   var notes=AutoUpdate.TakeNotice();if(notes==null||notes.Length==0||AutoUpdate.SuppressMergedNotice(hadReadingLibraryBeforeLaunch))return;
    var dialog=new Window{Title="更新公告",Owner=this,ShowInTaskbar=false,WindowStartupLocation=WindowStartupLocation.CenterOwner,SizeToContent=SizeToContent.Height,Width=390,ResizeMode=ResizeMode.NoResize};UI.WindowDefaults(dialog);dialog.MaxHeight=SystemParameters.WorkArea.Height-20;
    var box=new StackPanel{Margin=new Thickness(23,18,23,18)};dialog.Content=box;var title=UI.Text("更新公告",20,UI.Ink,true);box.Children.Add(title);
    var version=UI.Text(AutoUpdate.VersionText,12,UI.Muted);version.Margin=new Thickness(0,3,0,12);box.Children.Add(version);

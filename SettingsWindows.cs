@@ -117,16 +117,11 @@ namespace ListenDesk{
    Action apply=()=>{string value=markerColor.Text.Trim();if(!value.StartsWith("#"))value="#"+value;if(System.Text.RegularExpressions.Regex.IsMatch(value,"^#[0-9a-fA-F]{6}$")){main.SetHighlight(pref.Highlight,value.ToUpperInvariant());Sync();}else{markerColor.Text=pref.HighlightColor;markerColor.SelectAll();}};applyColor.Click+=(o,e)=>apply();markerColor.KeyDown+=(o,e)=>{if(e.Key==Key.Enter){apply();e.Handled=true;}};
    markerToggle.Checked+=(o,e)=>{if(!syncing)main.SetHighlight(true,pref.HighlightColor);};markerToggle.Unchecked+=(o,e)=>{if(!syncing)main.SetHighlight(false,pref.HighlightColor);};
    col.Children.Add(Label("图片识别语言"));ocr=UI.Combo("图片识别语言");foreach(var x in main.OcrLanguages)ocr.Items.Add(new OcrOption(x));if(ocr.Items.Count==0)ocr.Items.Add("未安装系统识别语言");col.Children.Add(ocr);col.Children.Add(Label("关于 ListenDesk"));updateStatus=UI.Text("版本 "+AutoUpdate.VersionText,12,UI.Muted);updateStatus.TextWrapping=TextWrapping.Wrap;col.Children.Add(updateStatus);UpdateStatus(AutoUpdate.Status);
-   var feedbackRow=UI.Grid(UI.Star,UI.Auto);feedbackRow.Margin=new Thickness(0,8,0,0);var feedback=UI.Btn("问题反馈",false,34);feedback.HorizontalContentAlignment=HorizontalAlignment.Left;UI.Put(feedbackRow,feedback,0,0);var copyFeedback=UI.Btn("复制邮箱",false,34);copyFeedback.Margin=new Thickness(7,0,0,0);UI.Put(feedbackRow,copyFeedback,0,1);col.Children.Add(feedbackRow);
-   var feedbackStatus=UI.Text("",12,UI.Muted);feedbackStatus.TextWrapping=TextWrapping.Wrap;feedbackStatus.Visibility=Visibility.Collapsed;col.Children.Add(feedbackStatus);
-   feedback.Click+=(s,e)=>{try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(FeedbackUri()){UseShellExecute=true});feedbackStatus.Text="请在邮件中填写问题后发送。";}catch{feedbackStatus.Text="未找到邮件应用，可复制反馈邮箱后使用网页邮箱发送。";}feedbackStatus.Visibility=Visibility.Visible;};
-   copyFeedback.Click+=(s,e)=>{try{Clipboard.SetText(FeedbackAddress);feedbackStatus.Text="反馈邮箱已复制。";}catch{feedbackStatus.Text=FeedbackAddress;}feedbackStatus.Visibility=Visibility.Visible;};
+   var feedback=UI.Btn("问题反馈",false,34);feedback.HorizontalContentAlignment=HorizontalAlignment.Left;feedback.Margin=new Thickness(0,8,0,0);col.Children.Add(feedback);feedback.Click+=(s,e)=>{var dialog=new FeedbackWindow(this);dialog.ShowDialog();};
    ocr.SelectionChanged+=(s,e)=>{if(!syncing&&ocr.SelectedItem is OcrOption)main.SetOcr(((OcrOption)ocr.SelectedItem).Tag);};
    done=UI.Btn("完成",true,40);done.Margin=new Thickness(0,12,0,0);done.Click+=(s,e)=>Close();UI.Put(root,done,2,0);UI.AddCaption(this);
    Sync();
   }
-  internal const string FeedbackAddress="irislynn@dotmail.com";
-  internal static string FeedbackUri(){return "mailto:"+FeedbackAddress+"?subject="+Uri.EscapeDataString("ListenDesk 问题反馈")+"&body="+Uri.EscapeDataString("软件版本："+AutoUpdate.VersionText+"\r\n\r\n问题描述：\r\n");}
   public void SyncPreview(bool active,string state,string err){UI.SetText(preview,active?(state.StartsWith("正在生成")?"取消":"停止"):"试听");previewStatus.Text=string.IsNullOrWhiteSpace(err)?state:err;previewStatus.Foreground=string.IsNullOrWhiteSpace(err)?UI.Muted:UI.Danger;previewStatus.Visibility=string.IsNullOrWhiteSpace(previewStatus.Text)?Visibility.Collapsed:Visibility.Visible;}
   internal void UpdateStatus(string state){if(updateStatus!=null)updateStatus.Text="版本 "+AutoUpdate.VersionText+" · "+(!AutoUpdate.UpdatesEnabled?"源码构建 · 不连接更新服务":(string.IsNullOrWhiteSpace(state)?"自动检查更新":state));}
   TextBlock Label(string s){var l=UI.Text(s,13,UI.Ink,true);l.Margin=new Thickness(0,12,0,6);return l;}
