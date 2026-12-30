@@ -1,0 +1,21 @@
+﻿using System;using System.Windows;using System.Windows.Controls;using System.Windows.Media;using System.Windows.Media.Animation;using System.Windows.Threading;using System.Windows.Automation;using System.Windows.Interop;using System.Runtime.InteropServices;
+namespace ListenDesk{
+ internal sealed class UpdateToastWindow:Window{
+  const double ToastWidth=320,ToastHeight=76;readonly DispatcherTimer timer;bool dismissing;
+  [StructLayout(LayoutKind.Sequential)]struct NativeRect{public int Left,Top,Right,Bottom;}
+  [StructLayout(LayoutKind.Sequential)]struct MonitorInfo{public int Size;public NativeRect Monitor,Work;public int Flags;}
+  [DllImport("user32.dll")]static extern IntPtr MonitorFromWindow(IntPtr hwnd,uint flags);
+  [DllImport("user32.dll",CharSet=CharSet.Auto)]static extern bool GetMonitorInfo(IntPtr monitor,ref MonitorInfo info);
+  internal static Rect WorkArea(Window anchor){try{if(anchor!=null){var handle=new WindowInteropHelper(anchor).Handle;if(handle!=IntPtr.Zero){var monitor=MonitorFromWindow(handle,2);var info=new MonitorInfo{Size=Marshal.SizeOf(typeof(MonitorInfo))};var src=PresentationSource.FromVisual(anchor);if(monitor!=IntPtr.Zero&&GetMonitorInfo(monitor,ref info)&&src!=null){var m=src.CompositionTarget.TransformFromDevice;var a=m.Transform(new Point(info.Work.Left,info.Work.Top));var b=m.Transform(new Point(info.Work.Right,info.Work.Bottom));return new Rect(a,b);}}}}catch{}return SystemParameters.WorkArea;}
+  internal static Point Place(Rect area,Rect? floating,double width,double height){const double gap=12;double x=area.Right-width-gap,y=area.Bottom-height-gap;if(floating.HasValue){var f=floating.Value;x=f.Right-width;y=f.Top-height-gap;if(y<area.Top+gap)y=f.Bottom+gap;if(y+height>area.Bottom-gap)y=area.Bottom-height-gap;}return new Point(Math.Max(area.Left+gap,Math.Min(x,area.Right-width-gap)),Math.Max(area.Top+gap,Math.Min(y,area.Bottom-height-gap)));}
+  internal UpdateToastWindow(Window main,Window floating){
+   var anchor=floating!=null&&floating.IsVisible&&floating.WindowState!=WindowState.Minimized?floating:main;var area=WorkArea(anchor);Width=Math.Min(ToastWidth,area.Width-24);Height=ToastHeight;WindowStyle=WindowStyle.None;ResizeMode=ResizeMode.NoResize;WindowStartupLocation=WindowStartupLocation.Manual;AllowsTransparency=true;Background=Brushes.Transparent;ShowActivated=false;ShowInTaskbar=false;Topmost=true;Title="ListenDesk 更新提醒";
+   Rect? f=null;if(anchor==floating&&floating!=null&&floating.ActualWidth>0&&floating.ActualHeight>0)f=new Rect(floating.Left,floating.Top,floating.ActualWidth,floating.ActualHeight);var p=Place(area,f,Width,Height);Left=p.X;Top=p.Y;
+   var card=new Border{Background=UI.Paper,BorderBrush=UI.Accent,BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(11),Padding=new Thickness(12,10,8,10)};var g=UI.Grid(UI.Auto,UI.Star,UI.Auto);card.Child=g;Content=card;
+   var icon=new Border{Width=34,Height=34,CornerRadius=new CornerRadius(9),Background=UI.Soft,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,11,0)};var tick=UI.Text("✓",19,UI.Accent,true);tick.HorizontalAlignment=HorizontalAlignment.Center;tick.VerticalAlignment=VerticalAlignment.Center;icon.Child=tick;UI.Put(g,icon,0,0);
+   var text=new StackPanel{VerticalAlignment=VerticalAlignment.Center};var title=UI.Text("新版已就绪",15,UI.Ink,true);var sub=UI.Text("退出时自动更新",12,UI.Muted);sub.Margin=new Thickness(0,3,0,0);text.Children.Add(title);text.Children.Add(sub);UI.Put(g,text,0,1);var close=UI.Btn("×",false,26);close.Width=26;close.Padding=new Thickness(0);close.BorderBrush=Brushes.Transparent;close.Background=Brushes.Transparent;close.VerticalAlignment=VerticalAlignment.Center;AutomationProperties.SetName(close,"关闭更新提醒");close.Click+=(s,e)=>Dismiss();UI.Put(g,close,0,2);
+   timer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(9)};timer.Tick+=(s,e)=>Dismiss();Loaded+=(s,e)=>{Opacity=0;BeginAnimation(OpacityProperty,new DoubleAnimation(1,TimeSpan.FromMilliseconds(180)));timer.Start();};Closed+=(s,e)=>timer.Stop();
+  }
+  internal void Dismiss(){if(dismissing)return;dismissing=true;timer.Stop();var anim=new DoubleAnimation(0,TimeSpan.FromMilliseconds(160));anim.Completed+=(s,e)=>Close();BeginAnimation(OpacityProperty,anim);}
+ }
+}

@@ -13,7 +13,7 @@ using System.Web.Script.Serialization;
 
 namespace ListenDesk {
  internal static class AutoUpdate {
-  internal const long BuildVersion=2026123002L;
+  internal const long BuildVersion=2026123003L;
 #if LISTENDESK_OFFICIAL
   internal static readonly bool UpdatesEnabled=true;
 #else
@@ -68,7 +68,7 @@ namespace ListenDesk {
   static long InstalledVersion(string root){return BuildVersion;}
   static Release PendingNotice(string root){try{var r=ValidateEnvelope(File.ReadAllBytes(Path.Combine(root,".listendesk-update-notice")),0);return r.version==BuildVersion?r:null;}catch{return null;}}
   static bool WasUpdated(string root){return PendingNotice(root)!=null;}
-  internal static bool SuppressMergedNotice(bool hadReadingLibrary){return BuildVersion==2026123002L&&hadReadingLibrary;}
+  internal static bool SuppressMergedNotice(bool hadReadingLibrary){return (BuildVersion==2026123002L||BuildVersion==2026123003L)&&hadReadingLibrary;}
   internal static string[] TakeNotice(){
    var r=PendingNotice(Root);if(r==null)return null;
    try{File.Delete(Path.Combine(Root,".listendesk-update-notice"));return r.notes;}catch{return null;}
