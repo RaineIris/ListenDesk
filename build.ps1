@@ -8,7 +8,7 @@ function GacAssembly([string]$name){ (Get-ChildItem "$gac\$name" -Recurse -Filte
 $refs=@('System.dll','System.Core.dll','System.Drawing.dll','System.Xml.dll','System.Xml.Linq.dll','System.IO.Compression.dll','System.IO.Compression.FileSystem.dll','System.Net.Http.dll','System.Security.dll','System.Web.Extensions.dll','System.Xaml.dll')|ForEach-Object{"/r:$_"}
 $refs+=@("/r:$(GacAssembly 'System.Runtime')","/r:$fx\WPF\PresentationCore.dll","/r:$(GacAssembly 'PresentationFramework')","/r:$(GacAssembly 'WindowsBase')","/r:$(GacAssembly 'UIAutomationTypes')","/r:$(GacAssembly 'UIAutomationProvider')")
 foreach($n in 'Windows.Foundation','Windows.Media','Windows.Graphics','Windows.Globalization','Windows.Storage'){$refs+="/r:$wm\$n.winmd"}
-$files=@('ReaderCore.cs','EdgeSpeech.cs','DocumentReader.cs','SpeechText.cs','VoiceCatalog.cs','PcmPlayer.cs','UiTheme.cs','SettingsWindows.cs','ModernWindow.cs','TimedTranscript.cs','TimedReadingView.cs','AutoUpdate.cs')
+$files=@('ReaderCore.cs','EdgeSpeech.cs','DocumentReader.cs','SpeechText.cs','VoiceCatalog.cs','PcmPlayer.cs','UiTheme.cs','SettingsWindows.cs','ModernWindow.cs','ReadingLibrary.cs','LibraryWindow.cs','TimedTranscript.cs','TimedReadingView.cs','AutoUpdate.cs')
 $dest=Join-Path $PSScriptRoot $OutDir
 New-Item -ItemType Directory -Force -Path $dest|Out-Null
 if(Test-Path -LiteralPath "previews"){New-Item -ItemType Directory -Force -Path (Join-Path $dest "previews")|Out-Null;Get-ChildItem -LiteralPath "previews" -File -Filter "*.wav"|ForEach-Object{Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $dest "previews") -Force}}

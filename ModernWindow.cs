@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.IO;
@@ -25,6 +25,50 @@ namespace ListenDesk{
  public sealed class ModernWindow:Window{
   internal enum PlaybackState{Idle,Loading,Playing,Paused,Finished}
   readonly Preferences pref;readonly bool persistPrefs;List<SpeechWord> mediaWords;
+  readonly ReadingLibrary readingLibrary;ReadingEntry activeReading;DispatcherTimer readingTimer;
+  StackPanel recentPanel;LibraryWindow libraryWindow;internal Button LibraryButton;
+  internal int ReadingIndex{get{return index;}}
+  internal double ReadingOffset{get{return CurrentReadingOffset();}}
+  internal string ReadingContent{get{return content;}}
+  internal bool ReadingIsPlaying{get{return state==PlaybackState.Playing||state==PlaybackState.Loading;}}
+  internal ReadingEntry ActiveReading{get{return activeReading;}}
+  double CurrentReadingOffset(){
+   if(mediaLoaded&&media!=null&&segments.Count>0){double duration;if(clipDurations.TryGetValue(ClipKey(index,SynthesisRate),out duration))return Math.Max(0,duration*media.PlayedFraction);return Math.Max(0,media.PositionSeconds*Math.Max(.5,Math.Min(1.5,1+generatedRate/10.0)));}
+   return Math.Max(0,seekOffsetNatural);
+  }
+  void PersistReading(){
+   if(readingLibrary==null||activeReading==null||segments.Count==0||importing||editing)return;
+   try{readingLibrary.Progress(activeReading,index,segments.Count,CurrentReadingOffset(),pref.Voice.Id,state==PlaybackState.Finished);}
+   catch(Exception e){System.Diagnostics.Debug.WriteLine(e);if(string.IsNullOrEmpty(error)){error="无法保存阅读记录，请检查本机存储空间及权限。";}}
+  }
+  void RefreshRecent(){
+   if(recentPanel==null)return;recentPanel.Children.Clear();if(readingLibrary==null)return;
+   if(activeReading!=null&&!string.Equals(sourcePath,activeReading.Path,StringComparison.Ordinal)){sourcePath=activeReading.Path;filename=Path.GetFileName(sourcePath);Refresh();}
+   var rows=readingLibrary.List().OrderByDescending(x=>x.LastOpened).Take(3).ToList();if(rows.Count==0)return;
+   var label=UI.Text("最近阅读",14,UI.Ink,true);label.Margin=new Thickness(0,18,0,8);recentPanel.Children.Add(label);
+   foreach(var item in rows){
+    var record=item;var row=UI.Btn("",false,42);row.Margin=new Thickness(0,0,0,7);row.HorizontalContentAlignment=HorizontalAlignment.Stretch;
+    var inner=UI.Grid(UI.Star,UI.Auto);var txt=UI.Text(Path.GetFileName(record.Path),13,UI.Ink,true);txt.TextWrapping=TextWrapping.NoWrap;txt.TextTrimming=TextTrimming.CharacterEllipsis;UI.Put(inner,txt,0,0);
+    var more=UI.Text(LibraryWindow.Details(record),11,UI.Muted);more.Margin=new Thickness(8,0,0,0);more.TextWrapping=TextWrapping.NoWrap;UI.Put(inner,more,0,1);row.Content=inner;row.ToolTip=record.Path;
+    AutomationProperties.SetName(row,"继续阅读 "+Path.GetFileName(record.Path));row.Click+=async(s,e)=>await OpenReading(record);recentPanel.Children.Add(row);
+   }
+  }
+  void OpenLibrary(){
+   if(readingLibrary==null||importing||editing)return;if(libraryWindow!=null){libraryWindow.Activate();return;}
+   PersistReading();var dialog=new LibraryWindow(this,readingLibrary,OpenReading,e=>{if(activeReading!=null&&activeReading.Id==e.Id)activeReading=null;},RefreshRecent);
+   libraryWindow=dialog;dialog.Closed+=(s,e)=>libraryWindow=null;dialog.ShowDialog();RefreshRecent();
+  }
+  void ActivateReading(ReadingEntry entry,string path,string text,string mode){
+   editing=false;filename=Path.GetFileName(path);sourcePath=path;method=mode??"";content=text;activeReading=entry;index=entry==null?0:entry.Segment;seekOffsetNatural=0;state=PlaybackState.Idle;BuildDocument();
+   if(entry!=null){seekOffsetNatural=entry.VoiceId==pref.Voice.Id?Math.Max(0,entry.Offset):0;if(entry.Finished)state=PlaybackState.Finished;try{readingLibrary.Touch(entry);}catch{}}
+   RefreshRecent();
+  }
+  internal async Task OpenReading(ReadingEntry entry){
+   if(readingLibrary==null||entry==null||importing||closing||editing)return;PersistReading();double oldOffset=CurrentReadingOffset();CancelPreview();StopHere();importing=true;error="";Refresh();bool loaded=false;
+   try{var text=await Task.Run(()=>readingLibrary.ReadText(entry));if(closing)return;ActivateReading(entry,entry.Path,text,entry.Method);loaded=true;}
+   catch(Exception e){System.Diagnostics.Debug.WriteLine(e);seekOffsetNatural=oldOffset;error="无法打开保存的文字，请重新导入原文件。";}
+   finally{importing=false;if(!closing){if(loaded){PersistReading();PrimeOffline();}Refresh();}}
+  }
   public string[] OcrLanguages{get;private set;}
   readonly List<Run> runs=new List<Run>();List<Segment> segments=new List<Segment>();
   string content="",filename="未导入文件",sourcePath="",method="",error="";int index,highlight=-1,generation;
@@ -79,7 +123,7 @@ namespace ListenDesk{
    while(lo+1<hi){int mid=(lo+hi)/2;if(timelineStarts[mid]<=natural)lo=mid;else hi=mid;}
    int target=lo;while(target<timelinePrefix-1&&timelineStarts[target+1]<=natural)target++;
    double offset=Math.Max(0,natural-timelineStarts[target]);if(offset>=timelineStarts[target+1]-timelineStarts[target])offset=Math.Max(0,timelineStarts[target+1]-timelineStarts[target]-.001);
-   CancelSession();index=target;seekOffsetNatural=offset;state=PlaybackState.Idle;Highlight(true);if(floating!=null)floating.ResetReadingScroll();if(resume||paused)Begin(true,paused);else{PrimeOffline();Refresh();}
+   CancelSession();index=target;seekOffsetNatural=offset;state=PlaybackState.Idle;PersistReading();Highlight(true);if(floating!=null)floating.ResetReadingScroll();if(resume||paused)Begin(true,paused);else{PrimeOffline();Refresh();}
   }
   void SkipSeconds(double delta){double position=TimelinePosition;if(position>=0)SeekSeconds(Math.Max(0,position+delta));}
 
@@ -113,17 +157,21 @@ namespace ListenDesk{
   internal Button ImportButton,FloatButton,SettingsButton,PrevButton,PlayButton,NextButton,StopButton,EditButton,OcrButton,EmptyImport,ModeSwitchButton;
   internal RichTextBox Reader;internal TextBox Editor;internal Slider Seek,RateSlider,VolumeSlider;internal TextBlock RateLabel,VolumeLabel;Border errorBox;Grid emptyView;
   public ModernWindow(string[] args):this(args,null){}
-  internal ModernWindow(string[] args,Preferences overridePref){
-   persistPrefs=overridePref==null;pref=overridePref??Preferences.Load();try{OcrLanguages=DocumentReader.OcrLanguages();}catch{OcrLanguages=new string[0];}
+  internal ModernWindow(string[] args,Preferences overridePref):this(args,overridePref,null){}
+  internal ModernWindow(string[] args,Preferences overridePref,ReadingLibrary libraryOverride){
+   persistPrefs=overridePref==null;pref=overridePref??Preferences.Load();
+   readingLibrary=libraryOverride; if(readingLibrary==null&&persistPrefs)try{readingLibrary=new ReadingLibrary(ReadingLibrary.DefaultDirectory);}catch(Exception e){System.Diagnostics.Debug.WriteLine(e);}
+   try{OcrLanguages=DocumentReader.OcrLanguages();}catch{OcrLanguages=new string[0];}
    if(!OcrLanguages.Contains(pref.OcrLanguage))pref.OcrLanguage=OcrLanguages.Contains("zh-Hans-CN")?"zh-Hans-CN":(OcrLanguages.FirstOrDefault()??"");
    UI.WindowDefaults(this);Title="听页";WindowStartupLocation=WindowStartupLocation.CenterScreen;ResizeMode=ResizeMode.CanResize;AllowDrop=true;
    Rect work=SystemParameters.WorkArea;Width=Math.Min(1110,work.Width-20);Height=Math.Min(696,work.Height-20);MinWidth=Math.Min(600,work.Width-16);MinHeight=Math.Min(445,work.Height-16);
-   Build();if(persistPrefs){AutoUpdate.StatusChanged+=UpdateStatus;UpdateStatus(AutoUpdate.Status);}UI.AddCaption(this);Refresh();SizeChanged+=(s,e)=>AdjustLayout();Loaded+=(s,e)=>AdjustLayout();
+   Build();RefreshRecent();if(readingLibrary!=null){readingTimer=new DispatcherTimer(DispatcherPriority.Background){Interval=TimeSpan.FromSeconds(4)};readingTimer.Tick+=(s,e)=>PersistReading();readingTimer.Start();}
+   if(persistPrefs){AutoUpdate.StatusChanged+=UpdateStatus;UpdateStatus(AutoUpdate.Status);}UI.AddCaption(this);Refresh();SizeChanged+=(s,e)=>AdjustLayout();Loaded+=(s,e)=>AdjustLayout();
    PreviewDragOver+=(s,e)=>{e.Effects=e.Data.GetDataPresent(DataFormats.FileDrop)?DragDropEffects.Copy:DragDropEffects.None;e.Handled=true;};
    Drop+=async(s,e)=>{if(e.Data.GetDataPresent(DataFormats.FileDrop)){var p=(string[])e.Data.GetData(DataFormats.FileDrop);if(p.Length>0)await LoadFile(p[0],false);}};
    PreviewKeyDown+=(s,e)=>{if(Keyboard.Modifiers==ModifierKeys.Control&&e.Key==Key.O){e.Handled=true;Choose();}else if(Keyboard.Modifiers==ModifierKeys.Control&&e.Key==Key.Space){e.Handled=true;Toggle();}};
    Loaded+=async(s,e)=>{var warm=EdgeSpeech.WarmAsync();if(persistPrefs)ShowUpdateNotice();if(args.Length>0&&File.Exists(args[0]))await LoadFile(args[0],false);};
-   Closing+=(s,e)=>{closing=true;AutoUpdate.StatusChanged-=UpdateStatus;SavePrefs();CancelPreview();CancelSession();if(floating!=null)floating.Close();if(settings!=null)settings.Close();ClearCompleted();};
+   Closing+=(s,e)=>{PersistReading();if(readingTimer!=null)readingTimer.Stop();closing=true;if(libraryWindow!=null)libraryWindow.Close();AutoUpdate.StatusChanged-=UpdateStatus;SavePrefs();CancelPreview();CancelSession();if(floating!=null)floating.Close();if(settings!=null)settings.Close();ClearCompleted();};
   }
   void ShowUpdateNotice(){
    var notes=AutoUpdate.TakeNotice();if(notes==null||notes.Length==0)return;
@@ -136,14 +184,15 @@ namespace ListenDesk{
   void UpdateStatus(string value){if(closing)return;Dispatcher.BeginInvoke(new Action(()=>{if(closing||UpdateLabel==null)return;UpdateLabel.Text=value;UpdateLabel.Visibility=value.StartsWith("正在下载")||value.StartsWith("退出时")||value.StartsWith("已更新")?Visibility.Visible:Visibility.Collapsed;UpdateLabel.ToolTip="ListenDesk "+AutoUpdate.VersionText+" · "+value;if(settings!=null)settings.UpdateStatus(value);}));}
   void SavePrefs(){if(persistPrefs)pref.Save();}
   Grid headerPanel,pageHeaderPanel,textPanel,bottomPanel,transportPanel,adjustmentPanel;Border footerPanel;
-  void AdjustLayout(){if(headerPanel==null)return;bool compact=ActualHeight<475;if(ModeLabel!=null)ModeLabel.Visibility=ActualWidth>=760?Visibility.Visible:Visibility.Collapsed;RootGrid.Margin=new Thickness(compact?8:14);headerPanel.Margin=new Thickness(0,0,0,compact?6:10);pageHeaderPanel.Margin=compact?new Thickness(13,6,13,6):new Thickness(23,16,23,12);DocumentTitle.FontSize=compact?18:22;DocumentInfo.Visibility=compact?Visibility.Collapsed:Visibility.Visible;DocumentTitle.ToolTip=filename+" · "+method+" · "+content.Length+" 字符";textPanel.Margin=compact?new Thickness(11,5,11,5):new Thickness(20,13,20,10);Reader.Padding=compact?new Thickness(5,2,6,2):new Thickness(8,4,12,8);bottomPanel.Margin=compact?new Thickness(8,4,8,4):new Thickness(12,9,12,10);transportPanel.Margin=new Thickness(0,compact?3:8,0,0);adjustmentPanel.Margin=new Thickness(0,compact?2:8,0,0);footerPanel.Margin=new Thickness(0,compact?6:10,0,0);foreach(var b in new[]{ImportButton,FloatButton,SettingsButton,PrevButton,PlayButton,NextButton,StopButton}){b.Height=compact?32:38;b.MinHeight=b.Height;b.Padding=compact?new Thickness(10,4,10,4):new Thickness(13,8,13,8);}foreach(var b in new[]{EditButton,OcrButton}){b.Height=compact?30:34;b.MinHeight=b.Height;b.Padding=compact?new Thickness(10,4,10,4):new Thickness(13,7,13,7);}}
+  void AdjustLayout(){if(headerPanel==null)return;bool compact=ActualHeight<475;if(ModeLabel!=null)ModeLabel.Visibility=ActualWidth>=760?Visibility.Visible:Visibility.Collapsed;RootGrid.Margin=new Thickness(compact?8:14);headerPanel.Margin=new Thickness(0,0,0,compact?6:10);pageHeaderPanel.Margin=compact?new Thickness(13,6,13,6):new Thickness(23,16,23,12);DocumentTitle.FontSize=compact?18:22;DocumentInfo.Visibility=compact?Visibility.Collapsed:Visibility.Visible;DocumentTitle.ToolTip=filename+" · "+method+" · "+content.Length+" 字符";textPanel.Margin=compact?new Thickness(11,5,11,5):new Thickness(20,13,20,10);Reader.Padding=compact?new Thickness(5,2,6,2):new Thickness(8,4,12,8);bottomPanel.Margin=compact?new Thickness(8,4,8,4):new Thickness(12,9,12,10);transportPanel.Margin=new Thickness(0,compact?3:8,0,0);adjustmentPanel.Margin=new Thickness(0,compact?2:8,0,0);footerPanel.Margin=new Thickness(0,compact?6:10,0,0);foreach(var b in new[]{ImportButton,FloatButton,SettingsButton,LibraryButton,PrevButton,PlayButton,NextButton,StopButton}){b.Height=compact?32:38;b.MinHeight=b.Height;b.Padding=compact?new Thickness(10,4,10,4):new Thickness(13,8,13,8);}foreach(var b in new[]{EditButton,OcrButton}){b.Height=compact?30:34;b.MinHeight=b.Height;b.Padding=compact?new Thickness(10,4,10,4):new Thickness(13,7,13,7);}}
   void Build(){
    RootGrid=UI.Grid(UI.Star);RootGrid.Margin=new Thickness(14);UI.Row(RootGrid,UI.Auto);UI.Row(RootGrid,UI.Star);UI.Row(RootGrid,UI.Auto);Content=RootGrid;
-   var header=UI.Grid(UI.Star,UI.Auto,UI.Auto,UI.Auto);headerPanel=header;header.Margin=new Thickness(0,0,0,10);
+   var header=UI.Grid(UI.Star,UI.Auto,UI.Auto,UI.Auto,UI.Auto);headerPanel=header;header.Margin=new Thickness(0,0,0,10);
    var brand=UI.Grid(UI.Auto,UI.Star);UI.Put(brand,UI.Logo(34),0,0);var brandText=UI.Text("听页",20,UI.Ink,true);brandText.Margin=new Thickness(9,0,3,0);brandText.TextWrapping=TextWrapping.NoWrap;var brandStack=new StackPanel{VerticalAlignment=VerticalAlignment.Center};brandStack.Children.Add(brandText);UpdateLabel=UI.Text("",10,UI.Muted);UpdateLabel.Margin=new Thickness(9,0,3,0);UpdateLabel.TextTrimming=TextTrimming.CharacterEllipsis;UpdateLabel.TextWrapping=TextWrapping.NoWrap;UpdateLabel.Visibility=Visibility.Collapsed;brandStack.Children.Add(UpdateLabel);UI.Put(brand,brandStack,0,1);UI.Put(header,brand,0,0);
    ImportButton=UI.Btn("导入文件",true,38);ImportButton.ToolTip="导入后将正文发送至微软语音服务并缓存音频。";ImportButton.MinWidth=91;ImportButton.Margin=new Thickness(5,0,0,0);ImportButton.Click+=(s,e)=>Choose();UI.Put(header,ImportButton,0,1);
    FloatButton=UI.Btn("悬浮窗",false,38);FloatButton.MinWidth=83;FloatButton.Margin=new Thickness(7,0,0,0);FloatButton.Click+=(s,e)=>ToggleFloat();UI.Put(header,FloatButton,0,2);
    SettingsButton=UI.Btn("朗读设置",false,38);SettingsButton.MinWidth=90;SettingsButton.Margin=new Thickness(7,0,0,0);SettingsButton.Click+=(s,e)=>OpenSettings();UI.Put(header,SettingsButton,0,3);
+    LibraryButton=UI.Btn("文档",false,38);LibraryButton.MinWidth=64;LibraryButton.Margin=new Thickness(7,0,0,0);LibraryButton.Click+=(s,e)=>OpenLibrary();UI.Put(header,LibraryButton,0,4);
    RootGrid.Children.Add(header);Grid.SetRow(header,0);
    var page=UI.Grid(UI.Star);UI.Row(page,UI.Auto);UI.Row(page,UI.Auto);UI.Row(page,UI.Star);UI.Row(page,UI.Auto);
    var pageHead=UI.Grid(UI.Star,UI.Auto,UI.Auto);pageHeaderPanel=pageHead;pageHead.Margin=new Thickness(23,16,23,12);
@@ -155,7 +204,7 @@ namespace ListenDesk{
    Reader=new RichTextBox{IsReadOnly=true,IsDocumentEnabled=false,BorderThickness=new Thickness(0),Background=UI.Paper,Foreground=UI.Ink,FontFamily=UI.Font,FontSize=17.5,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Padding=new Thickness(8,4,12,8),AcceptsTab=false,IsUndoEnabled=false};
    Reader.Document=new FlowDocument{PagePadding=new Thickness(0),FontFamily=UI.Font,FontSize=17.5,Foreground=UI.Ink};AutomationProperties.SetName(Reader,"原文阅读区");Reader.MouseDoubleClick+=(s,e)=>{if(editing||segments.Count==0)return;TextPointer pos=Reader.GetPositionFromPoint(e.GetPosition(Reader),true);if(pos==null)return;int i=FindRun(pos);if(i>=0)Jump(i,state==PlaybackState.Playing||state==PlaybackState.Loading);};UI.Put(textArea,Reader,0,0);
    Editor=new TextBox{Visibility=Visibility.Collapsed,AcceptsReturn=true,AcceptsTab=true,TextWrapping=TextWrapping.Wrap,FontFamily=UI.Font,FontSize=17,Foreground=UI.Ink,BorderThickness=new Thickness(0),Padding=new Thickness(8),VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Background=UI.Paper};AutomationProperties.SetName(Editor,"校对文字");UI.Put(textArea,Editor,0,0);
-   emptyView=UI.Grid(UI.Star);var emptyBody=new StackPanel{HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center,MaxWidth=360};var logo=UI.Logo(48);logo.HorizontalAlignment=HorizontalAlignment.Center;emptyBody.Children.Add(logo);var h=UI.Text("导入你想听的文件",19,UI.Ink,true);h.TextAlignment=TextAlignment.Center;h.Margin=new Thickness(0,10,0,4);emptyBody.Children.Add(h);var hint=UI.Text("也可以将文件直接拖到窗口\n正文将发送至微软语音服务",13,UI.Muted);hint.TextAlignment=TextAlignment.Center;hint.Margin=new Thickness(0,0,0,13);emptyBody.Children.Add(hint);EmptyImport=UI.Btn("选择文件",true,38);EmptyImport.MinWidth=120;EmptyImport.HorizontalAlignment=HorizontalAlignment.Center;EmptyImport.Click+=(s,e)=>Choose();emptyBody.Children.Add(EmptyImport);emptyView.Children.Add(new ScrollViewer{Content=emptyBody,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled});UI.Put(textArea,emptyView,0,0);
+   emptyView=UI.Grid(UI.Star);var emptyBody=new StackPanel{HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center,MaxWidth=360};var logo=UI.Logo(48);logo.HorizontalAlignment=HorizontalAlignment.Center;emptyBody.Children.Add(logo);var h=UI.Text("导入你想听的文件",19,UI.Ink,true);h.TextAlignment=TextAlignment.Center;h.Margin=new Thickness(0,10,0,4);emptyBody.Children.Add(h);var hint=UI.Text("也可以将文件直接拖到窗口\n正文将发送至微软语音服务",13,UI.Muted);hint.TextAlignment=TextAlignment.Center;hint.Margin=new Thickness(0,0,0,13);emptyBody.Children.Add(hint);EmptyImport=UI.Btn("选择文件",true,38);EmptyImport.MinWidth=120;EmptyImport.HorizontalAlignment=HorizontalAlignment.Center;EmptyImport.Click+=(s,e)=>Choose();emptyBody.Children.Add(EmptyImport);recentPanel=new StackPanel{Width=340,MaxWidth=360};emptyBody.Children.Add(recentPanel);emptyView.Children.Add(new ScrollViewer{Content=emptyBody,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled});UI.Put(textArea,emptyView,0,0);
    errorBox=new Border{Background=UI.ErrorBg,CornerRadius=new CornerRadius(7),Padding=new Thickness(10,7,10,7),Margin=new Thickness(23,0,23,10),Visibility=Visibility.Collapsed};ErrorLabel=UI.Text("",12,UI.Danger);errorBox.Child=new ScrollViewer{Content=ErrorLabel,MaxHeight=48,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};UI.Put(page,errorBox,3,0);
    var pageCard=UI.Card(page);UI.Put(RootGrid,pageCard,1,0);
    var bottom=UI.Grid(UI.Star);bottomPanel=bottom;bottom.Margin=new Thickness(12,9,12,10);UI.Row(bottom,UI.Auto);UI.Row(bottom,UI.Auto);UI.Row(bottom,UI.Auto);
@@ -188,10 +237,22 @@ namespace ListenDesk{
   }
   internal async Task LoadFile(string path,bool force){
 
-   if(importing||closing)return;if(editing){error="请先完成文字校对，再导入其他文件。";Refresh();return;}CancelPreview();StopHere();bool loaded=false;importing=true;error="";Refresh();
-   try{string lang=pref.OcrLanguage;var data=await Task.Run(()=>DocumentReader.Read(path,lang,force));if(closing)return;if(string.IsNullOrWhiteSpace(data.Text)||!data.Text.Any(char.IsLetterOrDigit))throw new InvalidDataException("该文件没有可朗读的文字。");
-    editing=false;filename=Path.GetFileName(path);sourcePath=path;method=data.Method;content=data.Text;index=0;BuildDocument();error="";state=PlaybackState.Idle;loaded=true;
-   }catch(Exception e){System.Diagnostics.Debug.WriteLine(e);error=ImportError(e);}finally{importing=false;if(!closing){if(loaded)PrimeOffline();Refresh();}}
+   if(importing||closing)return;if(editing){error="请先完成文字校对，再导入其他文件。";Refresh();return;}PersistReading();double oldOffset=CurrentReadingOffset();CancelPreview();StopHere();bool loaded=false;importing=true;error="";Refresh();
+    try{
+     path=Path.GetFullPath(path);string lang=pref.OcrLanguage;FileFingerprint identity=null;ReadingEntry existing=null;
+     if(readingLibrary!=null){
+      identity=await Task.Run(()=>FileFingerprint.Read(path));if(closing)return;
+      if(!force)existing=readingLibrary.Find(path,identity);
+     }
+     if(existing!=null){string cached=await Task.Run(()=>readingLibrary.ReadText(existing));if(closing)return;try{readingLibrary.Relink(existing,path,identity);}catch{}ActivateReading(existing,path,cached,existing.Method);loaded=true;}
+     else{
+      var data=await Task.Run(()=>DocumentReader.Read(path,lang,force));if(closing)return;
+      if(string.IsNullOrWhiteSpace(data.Text)||!data.Text.Any(char.IsLetterOrDigit))throw new InvalidDataException("该文件没有可朗读的文字。");
+      ReadingEntry entry=null;string saveError="";
+      if(readingLibrary!=null&&identity!=null){try{var check=new FileInfo(path);if(check.Length!=identity.Length||check.LastWriteTimeUtc.Ticks!=identity.Ticks)throw new IOException();entry=readingLibrary.Add(path,identity,data.Text,data.Method);}catch(Exception e){System.Diagnostics.Debug.WriteLine(e);saveError="本次文字已导入，但无法保存阅读记录。";}}
+      ActivateReading(entry,path,data.Text,data.Method);error=saveError;loaded=true;
+     }
+    }catch(Exception e){System.Diagnostics.Debug.WriteLine(e);seekOffsetNatural=oldOffset;error=ImportError(e);}finally{importing=false;if(!closing){if(loaded){PersistReading();PrimeOffline();}Refresh();}}
   }
   static string ImportError(Exception e){if(e is UnauthorizedAccessException)return "没有读取此文件的权限。";if(e is FileNotFoundException||e is DirectoryNotFoundException)return "文件不存在或已移动。";if(e is System.Text.DecoderFallbackException)return "无法识别文本编码，请另存为 UTF-8 后导入。";if(e is System.Xml.XmlException)return "文档结构损坏或格式不支持。";if(e is InvalidDataException&&System.Text.RegularExpressions.Regex.IsMatch(e.Message,@"[\u3400-\u9fff]"))return e.Message;if(e is TimeoutException)return "文件处理超时，请尝试较小的文件。";if(e is IOException)return "无法读取文件，请确认文件完整且未被其他程序锁定。";return "导入失败，请检查文件格式和完整性。";}
   void AddGap(ref Paragraph p,FlowDocument d,string gap){
@@ -220,7 +281,7 @@ namespace ListenDesk{
   void ToggleEdit(){
    if(importing||segments.Count==0&&!editing)return;
    if(!editing){StopHere();editing=true;Editor.Text=content;Editor.Visibility=Visibility.Visible;Reader.Visibility=Visibility.Collapsed;Editor.Focus();}
-   else{try{var corrected=DocumentReader.Normalize(Editor.Text);if(string.IsNullOrWhiteSpace(corrected)||!corrected.Any(char.IsLetterOrDigit)){error="没有可朗读的文字，请输入内容后再完成校对。";Refresh();return;}content=corrected;editing=false;error="";BuildDocument();PrimeOffline();}catch(Exception ex){error=ex.Message;Refresh();return;}}Refresh();
+   else{try{var corrected=DocumentReader.Normalize(Editor.Text);if(string.IsNullOrWhiteSpace(corrected)||!corrected.Any(char.IsLetterOrDigit)){error="没有可朗读的文字，请输入内容后再完成校对。";Refresh();return;}content=corrected;editing=false;error="";BuildDocument();if(activeReading!=null&&readingLibrary!=null)try{readingLibrary.Correct(activeReading,content,method);}catch(Exception save){System.Diagnostics.Debug.WriteLine(save);error="校对文字无法保存到阅读记录，请检查本机存储空间。";}PersistReading();RefreshRecent();PrimeOffline();}catch(Exception ex){error=ex.Message;Refresh();return;}}Refresh();
   }
   internal void ToggleFloat(){
    if(floating!=null){floating.Close();return;}
@@ -239,9 +300,9 @@ namespace ListenDesk{
   public void AddLanguage(string code){if(VoiceCatalog.ForLanguage(code).Length==0)return;if(pref.Enabled.Add(code))SavePrefs();}
   internal void Toggle(){
    if(importing||editing||segments.Count==0)return;
-   if(state==PlaybackState.Playing||state==PlaybackState.Loading){try{if(media!=null)media.Pause();state=PlaybackState.Paused;Refresh();}catch(Exception e){Fail("语音播放失败："+e.Message);}return;}
+   if(state==PlaybackState.Playing||state==PlaybackState.Loading){try{if(media!=null)media.Pause();state=PlaybackState.Paused;PersistReading();Refresh();}catch(Exception e){Fail("语音播放失败："+e.Message);}return;}
    if(state==PlaybackState.Paused){try{if(mediaLoaded&&media!=null){media.Play();state=PlaybackState.Playing;}else state=PlaybackState.Loading;Refresh();}catch(Exception e){Fail("语音播放失败："+e.Message);}return;}
-   if(state==PlaybackState.Finished)index=0;
+   if(state==PlaybackState.Finished){index=0;seekOffsetNatural=0;}
 
    Begin();
   }
@@ -254,7 +315,7 @@ namespace ListenDesk{
    foreach(var c in buffer.Values)c.Obsolete=true;buffer.Clear();tempoPrepared.Clear();prefetchCursor=0;backgroundRefill=false;retryScheduled=false;retryDue.Clear();failedStreak=0;prefetchNotBefore=DateTime.MinValue;foregroundRetryIndex=-1;foregroundRetryCount=0;gapStarted=0;initialBuffer=false;
   }
   internal void StopHere(){CancelSession();state=PlaybackState.Idle;Refresh();}
-  internal void Jump(int i,bool resume){if(importing||editing||segments.Count==0)return;if(floating!=null)floating.ResetReadingScroll();bool paused=state==PlaybackState.Paused;CancelSession();index=Math.Max(0,Math.Min(i,segments.Count-1));state=PlaybackState.Idle;Highlight(true);if(resume||paused)Begin(true,paused);else{PrimeOffline();Refresh();}}
+  internal void Jump(int i,bool resume){if(importing||editing||segments.Count==0)return;if(floating!=null)floating.ResetReadingScroll();bool paused=state==PlaybackState.Paused;CancelSession();index=Math.Max(0,Math.Min(i,segments.Count-1));state=PlaybackState.Idle;PersistReading();Highlight(true);if(resume||paused)Begin(true,paused);else{PrimeOffline();Refresh();}}
   void Begin(bool seek=false,bool pausedStart=false){
    if(segments.Count==0||closing)return;CancelPreview();error="";if(!EdgeSpeech.Available){error="语音组件缺失，请完整解压程序包。";Refresh();return;}
    if(session==null||!buffer.ContainsKey(index)){CancelSession(true);session=new CancellationTokenSource();prefetchCursor=index;}initialBuffer=!seek&&!completed.ContainsKey(ClipKey(index,pref.Rate));initialStartedTicks=System.Diagnostics.Stopwatch.GetTimestamp();state=pausedStart?PlaybackState.Paused:PlaybackState.Loading;int gen=generation;var ignored=PlaySegment(gen);
@@ -360,7 +421,7 @@ namespace ListenDesk{
     if(timeScale!=1&&mediaWords!=null)mediaWords=mediaWords.Select(x=>new SpeechWord(x.Text,x.Start*timeScale,x.End*timeScale)).ToList();bytes=playBytes;
     double startSeconds=seekOffsetNatural*timeScale;m.Open(bytes,startSeconds);seekOffsetNatural=0;mediaLoaded=true;if(floating!=null)floating.SetTiming(CurrentText,mediaWords,m.PositionSeconds,Prepared(CurrentText),WaveTiming.DurationSeconds(bytes));
     m.PositionChanged+=seconds=>{if(m==media&&!closing&&gen==generation){if(floating!=null)floating.SetPosition(seconds);RefreshTimeline();}};
-    m.Ended+=(s,e)=>{if(m!=media||gen!=generation||closing)return;mediaLoaded=false;if(index+1>=segments.Count){CloseMedia();state=PlaybackState.Finished;Refresh();}else{gapStarted=System.Diagnostics.Stopwatch.GetTimestamp();index++;var ignored=PlaySegment(gen);}};
+    m.Ended+=(s,e)=>{if(m!=media||gen!=generation||closing)return;mediaLoaded=false;if(index+1>=segments.Count){CloseMedia();state=PlaybackState.Finished;PersistReading();Refresh();}else{gapStarted=System.Diagnostics.Stopwatch.GetTimestamp();index++;PersistReading();var ignored=PlaySegment(gen);}};
     m.Failed+=message=>{if(m==media&&gen==generation)Fail("语音播放失败："+message);};
     if(state!=PlaybackState.Paused){state=PlaybackState.Playing;m.Play();if(gapStarted!=0){LastBufferGapMs=(System.Diagnostics.Stopwatch.GetTimestamp()-gapStarted)*1000.0/System.Diagnostics.Stopwatch.Frequency;gapStarted=0;}}Refresh();
     foreach(int key in buffer.Keys.Where(k=>k<index-1).ToArray())buffer.Remove(key);
@@ -368,14 +429,14 @@ namespace ListenDesk{
    }catch(OperationCanceledException){if(gen==generation&&!closing)Fail("语音生成已取消或超时。");}
    catch(Exception e){if(gen==generation&&!closing)Fail(e.Message);}
   }
-  void Fail(string message){CancelSession();state=PlaybackState.Idle;error=message;Refresh();}
+  void Fail(string message){double resume=CurrentReadingOffset();CancelSession();seekOffsetNatural=resume;state=PlaybackState.Idle;error=message;PersistReading();Refresh();}
   void Refresh(){
    if(RootGrid==null||closing)return;
    bool can=!importing&&!editing&&segments.Count>0;string s=importing?"导入中":editing?"校对中":segments.Count==0?"等待导入":state==PlaybackState.Loading?"正在缓冲":state==PlaybackState.Playing?"朗读中":state==PlaybackState.Paused?"已暂停":state==PlaybackState.Finished?"已读完":"就绪";
    
    string play=state==PlaybackState.Playing||state==PlaybackState.Loading?"暂停":state==PlaybackState.Paused?"继续朗读":state==PlaybackState.Finished?"重新朗读":"开始朗读";
    StatusLabel.Text=s;UI.SetText(PlayButton,play);UI.SetText(FloatButton,floating==null?"悬浮窗":"关闭浮窗");UI.SetText(EditButton,editing?"完成校对":"校对文字");ModeLabel.Text="Edge 在线";ModeLabel.ToolTip="正文会由微软在线语音服务生成音频。";if(CacheLabel!=null){CacheLabel.Visibility=segments.Count==0?Visibility.Collapsed:Visibility.Visible;string prefix=segments.Count==0?"":ClipKey(0,SynthesisRate);if(prefix.Length>0){prefix=prefix.Substring(0,prefix.LastIndexOf('|')+1);int ready=completed.Count;CacheLabel.Text="缓存 "+Math.Min(100,(ready+silentSegments)*100/Math.Max(1,segments.Count))+"%";CacheLabel.ToolTip=cacheSaturated?"缓存空间已满，自动优先缓存即将朗读的段落。":retryDue.Count>0?"正在等待网络恢复，随后继续缓存。":"后台自动缓存，暂停朗读时也会继续。";}}
-   PlayButton.IsEnabled=can;StopButton.IsEnabled=can&&state!=PlaybackState.Idle;ImportButton.IsEnabled=!importing&&!editing;EmptyImport.IsEnabled=!importing&&!editing;EditButton.IsEnabled=!importing&&(sourcePath.Length>0||editing);EditButton.Visibility=sourcePath.Length==0?Visibility.Collapsed:Visibility.Visible;OcrButton.IsEnabled=!importing&&!editing;OcrButton.Visibility=sourcePath.EndsWith(".psd",StringComparison.OrdinalIgnoreCase)?Visibility.Visible:Visibility.Collapsed;
+   PlayButton.IsEnabled=can;StopButton.IsEnabled=can&&state!=PlaybackState.Idle;ImportButton.IsEnabled=!importing&&!editing;LibraryButton.IsEnabled=readingLibrary!=null&&!importing&&!editing;EmptyImport.IsEnabled=!importing&&!editing;EditButton.IsEnabled=!importing&&(sourcePath.Length>0||editing);EditButton.Visibility=sourcePath.Length==0?Visibility.Collapsed:Visibility.Visible;OcrButton.IsEnabled=!importing&&!editing;OcrButton.Visibility=sourcePath.EndsWith(".psd",StringComparison.OrdinalIgnoreCase)?Visibility.Visible:Visibility.Collapsed;
    updating=true;RateSlider.Value=pref.Rate;VolumeSlider.Value=pref.Volume;RateLabel.Text=UI.RateText(pref.Rate);VolumeLabel.Text=pref.Volume+"%";updating=false;RefreshTimeline();
    DocumentTitle.Text=sourcePath.Length==0?"尚未导入文件":Path.GetFileNameWithoutExtension(filename);DocumentTitle.ToolTip=filename+" · "+method+" · "+content.Length+" 字符";
    DocumentInfo.Text=sourcePath.Length==0?"EPUB · PSD · TXT · DOCX · 图片":method+"  ·  "+content.Length.ToString("N0")+" 字符";

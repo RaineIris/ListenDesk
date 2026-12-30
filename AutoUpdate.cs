@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -13,7 +13,7 @@ using System.Web.Script.Serialization;
 
 namespace ListenDesk {
  internal static class AutoUpdate {
-  internal const long BuildVersion=2026122903L;
+  internal const long BuildVersion=2026123001L;
 #if LISTENDESK_OFFICIAL
   internal static readonly bool UpdatesEnabled=true;
 #else
